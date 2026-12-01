@@ -304,6 +304,7 @@ const MobileToPcSave = (() => {
                     realityReset: true,
                     glyphReplace: true,
                     glyphSacrifice: true,
+                    glyphPurge: true,
                     harshAutoClean: true,
                     sacrificeAll: true,
                     glyphSelection: true,
@@ -960,6 +961,37 @@ const MobileToPcSave = (() => {
         return hasBit(p.achievements[row - 1], column - 1);
     }
 
+    // Two achievements carry each other's id on the web: "Zero Deaths" is 77 in the apps and 64
+    // on the web, "1 million is a lot" is 64 in the apps and 77 on the web (the web renumbered
+    // 43/64/77 in a three-way swap, the apps only swapped 43 and 77). The apps' export does the
+    // same through Achievements.webId / withWebNumbering.
+    function webAchievementId(id) {
+        if (id === 64) return 77;
+        if (id === 77) return 64;
+        return id;
+    }
+
+    // The achievement rows with the bits of 64 (row 6, column 4) and 77 (row 7, column 7) exchanged
+    function webAchievementBits(rows) {
+        const has64 = hasBit(rows[5], 3);
+        const has77 = hasBit(rows[6], 6);
+        if (rows.length < 7 || has64 === has77) return rows;
+        const result = rows.slice();
+        result[5] = num(rows[5]) + (has77 ? 1 : -1) * Math.pow(2, 3);
+        result[6] = num(rows[6]) + (has64 ? 1 : -1) * Math.pow(2, 6);
+        return result;
+    }
+
+    // Speedrun achievement times are keyed by the achievement's id
+    function webAchievementTimes(achievementTimes) {
+        if (!isPlainObject(achievementTimes)) return {};
+        const result = {};
+        for (const key of Object.keys(achievementTimes)) {
+            result[webAchievementId(Number(key)) || key] = achievementTimes[key];
+        }
+        return result;
+    }
+
     function isNormalChallengeCompleted(p, id) {
         return hasBit(p.challenge.normal.completedBits, id);
     }
@@ -1380,7 +1412,7 @@ const MobileToPcSave = (() => {
                 name: run.name,
                 offlineTimeUsed: run.offlineTimeUsed,
                 records: run.records,
-                achievementTimes: run.achievementTimes,
+                achievementTimes: webAchievementTimes(run.achievementTimes),
                 seedSelection: run.seedSelection,
                 initialSeed: run.initialSeed,
             };
@@ -1397,7 +1429,7 @@ const MobileToPcSave = (() => {
             name: speedrun.name,
             offlineTimeUsed: speedrun.offlineTimeUsed,
             records: speedrun.records,
-            achievementTimes: speedrun.achievementTimes,
+            achievementTimes: webAchievementTimes(speedrun.achievementTimes),
             seedSelection: speedrun.seedSelection,
             initialSeed: speedrun.initialSeed,
             previousRuns,
@@ -1829,10 +1861,13 @@ const MobileToPcSave = (() => {
                 glyphInfoType: options.showHintText.glyphInfoType,
                 showGlyphInfoByDefault: options.showHintText.showGlyphInfoByDefault,
             },
+            // Web options for something the apps do differently have no setting there, so they are
+            // written as what the apps do, never as the stored value (whose default is "on"): the web
+            // then behaves the way the app did. The apps play no Eternity or Dilation animation.
             animations: {
                 bigCrunch: options.animations.bigCrunch,
-                eternity: options.animations.eternity,
-                dilation: options.animations.dilation,
+                eternity: false,
+                dilation: false,
                 tachyonParticles: options.animations.tachyonParticles,
                 reality: options.animations.reality,
                 background: options.animations.background,
@@ -1849,18 +1884,22 @@ const MobileToPcSave = (() => {
                 resetReality: options.confirmations.realityReset,
                 glyphReplace: options.confirmations.glyphReplace,
                 glyphSacrifice: options.confirmations.glyphSacrifice,
-                autoClean: options.confirmations.harshAutoClean,
+                // One web confirmation for both purges, two in the apps: on if either is
+                autoClean: options.confirmations.glyphPurge || options.confirmations.harshAutoClean,
                 sacrificeAll: options.confirmations.sacrificeAll,
                 glyphSelection: options.confirmations.glyphSelection,
                 glyphUndo: options.confirmations.glyphUndo,
                 deleteGlyphSetSave: options.confirmations.deleteGlyphSetSave,
-                glyphRefine: options.confirmations.glyphRefine,
-                bigCrunch: options.confirmations.bigCrunch,
-                replicantiGalaxy: options.confirmations.replicantiGalaxy,
-                antimatterGalaxy: options.confirmations.antimatterGalaxy,
-                dimensionBoost: options.confirmations.dimensionBoost,
-                switchAutomatorMode: options.confirmations.switchAutomatorMode,
-                respecIAP: options.confirmations.respecIAP,
+                // The apps never ask before these five
+                glyphRefine: false,
+                bigCrunch: false,
+                replicantiGalaxy: false,
+                antimatterGalaxy: false,
+                dimensionBoost: false,
+                // The apps have no block editor to switch to (the web's default), and always ask
+                // before a shop respec
+                switchAutomatorMode: true,
+                respecIAP: true,
             },
             awayProgress: {
                 antimatter: options.awayProgress.antimatter,
@@ -1930,11 +1969,11 @@ const MobileToPcSave = (() => {
         return {
             antimatter: dec(p.antimatter),
             dimensions: convertDimensions(p),
-            buyUntil10: p.buyUntil10,
+            // A web-only toggle the apps have no counterpart for: the web's default, as the apps write
+            buyUntil10: true,
             sacrificed: dec(p.sacrificed),
-            achievementBits: p.achievements,
-            // The web has one more row of secret achievements
-            secretAchievementBits: p.secretAchievements.concat([0]),
+            achievementBits: webAchievementBits(p.achievements),
+            secretAchievementBits: p.secretAchievements,
             infinityUpgrades: convertInfinityUpgrades(p),
             infinityRebuyables: p.breakInfinityRebuyables,
             challenge: convertChallenges(p),
@@ -1998,14 +2037,16 @@ const MobileToPcSave = (() => {
             isGameEnd: p.isGameEnd,
             creditsFinished: p.creditsFinished,
             tabNotifications: [],
-            triggeredTabNotificationBits: p.triggeredTabNotificationBits,
+            // The rest of the web-only state is written as the apps write it: no tab notification
+            // counts as shown, and (below) the shop keeps the web's defaults
+            triggeredTabNotificationBits: 0,
             // The tutorial is written as finished (6 is past its last step), as the iOS app does.
             // The apps can leave it at an early step in a late save, and the web would then pick
             // it up from there and highlight a button the player has long been using.
             tutorialState: 6,
             tutorialActive: false,
             options: convertOptions(p),
-            IAP: p.IAP,
+            IAP: {},
         };
     }
 
